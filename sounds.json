@@ -1,0 +1,18 @@
+{
+  "title": "Phigros Costum Sounds",
+  "description": "Official custom sound effects",
+  "sounds": [
+    "note",
+    "noteCritical",
+    "hold",
+    "holdCritical",
+    "flick",
+    "flickCritical",
+    "trace",
+    "traceCritical",
+    "sekaiTick",
+    "critical",
+    "stage",
+    "skill"
+  ]
+}
