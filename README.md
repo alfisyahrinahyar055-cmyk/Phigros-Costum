@@ -1,2 +1,13 @@
-# Phigros-Costum
-Hello everyone, welcome to Phigros Custom, I hope you all are satisfied with this server
+# Phigros Costum
+
+Custom Phigros-inspired Sonolus Server.
+
+## Features
+- Custom Levels
+- Playlists
+- Engines
+- Skins
+- Blue Theme
+
+## Platform
+Sonolus
