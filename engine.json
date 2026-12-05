@@ -1,0 +1,8 @@
+{
+  "name": "Phigros Costum Engine",
+  "title": "Phigros Costum",
+  "description": "Official custom engine for Phigros Costum",
+  "version": "1.0.0",
+  "theme": "blue",
+  "communityEngines": false
+}
