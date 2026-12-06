@@ -1,18 +1,11 @@
 {
   "compilerOptions": {
-    "target": "ES2022",
+    "lib": ["ESNext"],
+    "target": "ESNext",
     "module": "ESNext",
     "moduleResolution": "Bundler",
-    "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
-    "allowImportingTsExtensions": true
-  },
-  "include": [
-    "play/**/*.ts",
-    "watch/**/*.ts",
-    "preview/**/*.ts",
-    "tutorial/**/*.ts",
-    "shared/**/*.ts"
-  ]
+    "exactOptionalPropertyTypes": true
+  }
 }
