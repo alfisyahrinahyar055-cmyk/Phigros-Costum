@@ -1,5 +1,11 @@
+
 {
   "title": "Phigros Costum",
-  "description": "Phigros Custom Server for Sonolus",
-  "url": "/"
+  "description": "A custom Phigros-themed Sonolus server featuring community charts, staff review, likes, and Top 3 rankings.",
+  "buttons": [
+    {
+      "type": "level",
+      "title": "All Levels"
+    }
+  ]
 }
