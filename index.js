@@ -1,40 +1,42 @@
-
 import express from "express";
 import { Sonolus } from "@sonolus/express";
 
+// 1. Membuat aplikasi Express
 const app = express();
 const PORT = process.env.PORT || 3000;
 
+// 2. Membuat server Sonolus
 const sonolus = new Sonolus();
 
 sonolus.title = "Phigros Costum";
 sonolus.description =
-  "Server Sonolus bertema Phigros dengan tampilan biru.";
+  "Server Sonolus bertema Phigros dengan tampilan biru neon.";
 
+// 3. Informasi utama server Sonolus
 sonolus.serverInfoHandler = () => ({
   title: "Phigros Costum",
   description:
-    "Selamat datang di Phigros Costum!",
+    "Selamat datang di Phigros Costum! Nikmati koleksi level dan konten custom.",
   buttons: [
-    { type: "level", title: "Level" },
-    { type: "post", title: "Pengumuman" },
-    { type: "level", title: "Acak Level" },
-    { type: "playlist", title: "Playlist" },
-    { type: "engine", title: "Mesin" },
-    { type: "skin", title: "Skin" },
-    { type: "background", title: "Background" },
-    { type: "effect", title: "Effect" },
-    { type: "particle", title: "Particle" },
-    { type: "replay", title: "Replay" },
-    { type: "room", title: "Room" },
-    { type: "user", title: "User" },
-    { type: "level", title: "Pertinjauan" }
+    { type: "post" },
+    { type: "playlist" },
+    { type: "level" },
+    { type: "engine" },
+    { type: "skin" },
+    { type: "background" },
+    { type: "effect" },
+    { type: "particle" },
+    { type: "replay" }
   ],
-  configuration: []
+  configuration: {
+    options: []
+  }
 });
 
+// 4. Mengaktifkan router Sonolus
 app.use(sonolus.router);
 
+// 5. Halaman utama Phigros Costum
 app.get("/", (_req, res) => {
   res.send(`
     <!DOCTYPE html>
@@ -44,6 +46,7 @@ app.get("/", (_req, res) => {
       <meta name="viewport"
         content="width=device-width, initial-scale=1">
       <title>Phigros Costum</title>
+
       <style>
         body {
           margin: 0;
@@ -52,10 +55,22 @@ app.get("/", (_req, res) => {
           font-family: Arial, sans-serif;
           text-align: center;
         }
-        main { padding: 70px 20px; }
-        h1 { color: #54c8ff; }
+
+        main {
+          padding: 70px 20px;
+        }
+
+        h1 {
+          color: #54c8ff;
+          text-shadow: 0 0 15px #168cff;
+        }
+
+        p {
+          color: #d6eaff;
+        }
       </style>
     </head>
+
     <body>
       <main>
         <h1>PHIGROS COSTUM</h1>
@@ -67,7 +82,8 @@ app.get("/", (_req, res) => {
   `);
 });
 
-app.listen(PORT, () => {
+// 6. Menjalankan server
+app.listen(PORT, "0.0.0.0", () => {
   console.log(
     `Phigros Costum berjalan di port ${PORT}`
   );
