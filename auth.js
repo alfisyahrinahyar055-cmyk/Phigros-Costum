@@ -1,101 +1,106 @@
-
-import {
-  randomBytes,
-  scrypt,
-  timingSafeEqual
-} from "node:crypto";
-import { promisify } from "node:util";
+import { randomBytes } from "node:crypto";
 import { getUsers, saveUsers } from "./storage.js";
 
-const scryptAsync = promisify(scrypt);
+const SESSION_LIFETIME_MS = 30 * 60 * 1000;
 const sessions = new Map();
 
-export async function register(username, password) {
-  username = String(username || "").trim();
-
-  if (!/^[a-zA-Z0-9_]{3,24}$/.test(username)) {
-    throw new Error("Invalid username");
-  }
-
-  if (typeof password !== "string" || password.length < 8) {
-    throw new Error("Password must be at least 8 characters");
-  }
-
-  const users = getUsers();
-
-  if (users.some(
-    user => user.username.toLowerCase() === username.toLowerCase()
-  )) {
-    throw new Error("Username already exists");
-  }
-
-  const salt = randomBytes(16);
-  const hash = await scryptAsync(password, salt, 64);
-
-  const user = {
-    id: randomBytes(16).toString("hex"),
-    username,
-    salt: salt.toString("hex"),
-    passwordHash: hash.toString("hex"),
-    role: "user",
-    createdAt: new Date().toISOString()
-  };
-
-  users.push(user);
-  saveUsers(users);
-
-  return {
-    id: user.id,
-    username: user.username,
-    role: user.role
-  };
+function cleanText(value, maxLength, fallback = "") {
+  return String(value ?? fallback).trim().slice(0, maxLength);
 }
 
-export async function login(username, password) {
-  const users = getUsers();
+function findOrCreateUser(profile) {
+  if (!profile || typeof profile !== "object") {
+    throw new Error("Sonolus user profile is missing");
+  }
 
-  const user = users.find(
-    item => item.username.toLowerCase() ===
-      String(username || "").trim().toLowerCase()
+  const sonolusId = cleanText(profile.id, 128);
+
+  if (!sonolusId) {
+    throw new Error("Sonolus user ID is missing");
+  }
+
+  const users = getUsers();
+  let user = users.find(
+    item => item.sonolusId === sonolusId
   );
 
-  if (!user || typeof password !== "string") {
-    throw new Error("Invalid username or password");
+  const name =
+    cleanText(profile.name, 40, "Sonolus User") ||
+    "Sonolus User";
+
+  const handle = cleanText(profile.handle, 40);
+
+  if (!user) {
+    user = {
+      id: randomBytes(16).toString("hex"),
+      sonolusId,
+      username: handle || name,
+      name,
+      handle,
+      role: "user",
+      createdAt: new Date().toISOString()
+    };
+
+    users.push(user);
+  } else {
+    user.name = name;
+    user.handle = handle;
+    user.username = handle || name;
   }
 
-  const salt = Buffer.from(user.salt, "hex");
-  const expected = Buffer.from(user.passwordHash, "hex");
-  const actual = await scryptAsync(password, salt, 64);
+  user.lastSeenAt = new Date().toISOString();
 
-  if (
-    expected.length !== actual.length ||
-    !timingSafeEqual(expected, actual)
-  ) {
-    throw new Error("Invalid username or password");
-  }
+  saveUsers(users);
+  return user;
+}
 
+export function authenticateSonolusUser(userProfile) {
+  const user = findOrCreateUser(userProfile);
   const token = randomBytes(32).toString("hex");
+  const expiration = Date.now() + SESSION_LIFETIME_MS;
 
   sessions.set(token, {
     id: user.id,
+    sonolusId: user.sonolusId,
     username: user.username,
-    role: user.role
+    name: user.name,
+    role: user.role,
+    expiration
   });
 
   return {
-    token,
-    user: {
-      id: user.id,
-      username: user.username,
-      role: user.role
-    }
+    session: token,
+    expiration
   };
 }
 
 export function authenticate(token) {
-  return sessions.get(token) || null;
+  if (typeof token !== "string" || !token) {
+    return null;
+  }
+
+  const session = sessions.get(token);
+
+  if (!session) return null;
+
+  if (session.expiration <= Date.now()) {
+    sessions.delete(token);
+    return null;
+  }
+
+  return {
+    id: session.id,
+    sonolusId: session.sonolusId,
+    username: session.username,
+    name: session.name,
+    role: session.role
+  };
 }
 
 export function logout(token) {
+  if (typeof token !== "string" || !token) {
+    return false;
+  }
+
   return sessions.delete(token);
-      }
+}
