@@ -1,62 +1,55 @@
+import { getUsers, saveUsers } from "./storage.js";
 
-import fs from "node:fs";
-import path from "node:path";
+export const STAFF_ROLES = [
+  "user",
+  "staff",
+  "admin"
+];
 
-const STAFF_FILE = path.join(process.cwd(), "staff.json");
+export function getUserRole(userId) {
+  const user = getUsers().find(item => item.id === userId);
+  return user?.role || null;
+}
 
-export function getStaff() {
-  if (!fs.existsSync(STAFF_FILE)) {
-    fs.writeFileSync(
-      STAFF_FILE,
-      JSON.stringify({ owner: "", moderators: [] }, null, 2)
-    );
+export function isStaff(userId) {
+  const role = getUserRole(userId);
+  return role === "staff" || role === "admin";
+}
+
+export function isAdmin(userId) {
+  return getUserRole(userId) === "admin";
+}
+
+// Panggil fungsi ini hanya dari route admin
+export function setUserRole(userId, newRole) {
+  if (!STAFF_ROLES.includes(newRole)) {
+    throw new Error("Invalid staff role");
   }
 
-  return JSON.parse(fs.readFileSync(STAFF_FILE, "utf8"));
-}
+  const users = getUsers();
+  const user = users.find(item => item.id === userId);
 
-export function saveStaff(data) {
-  fs.writeFileSync(STAFF_FILE, JSON.stringify(data, null, 2));
-}
-
-export function isOwner(userId) {
-  return getStaff().owner === String(userId);
-}
-
-export function isModerator(userId) {
-  return getStaff().moderators.includes(String(userId));
-}
-
-export function canReview(userId) {
-  return isOwner(userId) || isModerator(userId);
-}
-
-export function addModerator(actorId, targetId) {
-  const staff = getStaff();
-
-  if (staff.owner !== String(actorId)) {
-    throw new Error("Hanya Owner yang boleh memilih Moderator.");
+  if (!user) {
+    throw new Error("User not found");
   }
 
-  const id = String(targetId);
+  user.role = newRole;
+  saveUsers(users);
 
-  if (!staff.moderators.includes(id)) {
-    staff.moderators.push(id);
-  }
-
-  saveStaff(staff);
+  return {
+    id: user.id,
+    username: user.username,
+    role: user.role
+  };
 }
 
-export function removeModerator(actorId, targetId) {
-  const staff = getStaff();
+export function getStaffList() {
+  return getUsers()
+    .filter(user => user.role === "staff" || user.role === "admin")
+    .map(({ id, username, role }) => ({
+      id,
+      username,
+      role
+    }));
+}
 
-  if (staff.owner !== String(actorId)) {
-    throw new Error("Hanya Owner yang boleh memberhentikan Moderator.");
-  }
-
-  staff.moderators = staff.moderators.filter(
-    id => id !== String(targetId)
-  );
-
-  saveStaff(staff);
-    }
