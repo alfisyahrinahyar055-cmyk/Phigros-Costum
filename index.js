@@ -40,7 +40,11 @@ sonolus.authenticateHandler = ({ userProfile }) => {
   return authenticateSonolusUser(userProfile);
 };
 
+// Perbaikan: izinkan akses awal tanpa sesi,
+// tetapi tetap periksa sesi yang sudah diberikan.
 sonolus.sessionHandler = ({ session }) => {
+  if (!session) return true;
+
   return authenticate(session) ? true : 401;
 };
 
@@ -51,7 +55,7 @@ app.get("/", (req, res) => {
   });
 });
 
-// API Drafts pengguna dan pemeriksaan staff
+// API draf pengguna dan pemeriksaan staff
 app.use("/api/drafts", draftsRouter);
 
 // Router resmi Sonolus
@@ -62,4 +66,3 @@ app.listen(PORT, "0.0.0.0", () => {
     `Phigros Custom running at ${serverAddress}`
   );
 });
-
