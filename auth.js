@@ -200,5 +200,5 @@ export function logout(token) {
   }
   writeSessions(remaining);
   return true;
-      }
+}
 
