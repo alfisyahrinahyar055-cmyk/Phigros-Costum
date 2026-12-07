@@ -2,15 +2,15 @@
 export const levelCreates = [
   {
     type: "create-level",
-    title: "Create New Level",
+    title: "Create Level",
     description: "Upload and share your custom level.",
     requireConfirmation: true,
     options: [
       {
         query: "title",
         name: "Level Title",
-        type: "text",
         required: true,
+        type: "text",
         def: "",
         placeholder: "Enter level title",
         limit: 100,
@@ -19,75 +19,61 @@ export const levelCreates = [
       {
         query: "artist",
         name: "Artist",
-        type: "text",
         required: true,
+        type: "text",
         def: "",
         placeholder: "Enter artist name",
         limit: 100,
         shortcuts: []
       },
       {
-        query: "author",
-        name: "Chart Creator",
-        type: "text",
-        required: true,
-        def: "",
-        placeholder: "Enter creator name",
-        limit: 100,
-        shortcuts: []
-      },
-      {
         query: "description",
         name: "Description",
-        type: "textArea",
         required: false,
+        type: "textArea",
         def: "",
         placeholder: "Describe your level",
-        limit: 500,
+        limit: 1000,
         shortcuts: []
       },
       {
         query: "cover",
         name: "Level Cover",
+        required: true,
         type: "file",
-        required: false,
         def: "",
         validation: {
-          type: "levelCover",
-          maxSize: 10485760
+          type: "levelCover"
         }
       },
       {
         query: "bgm",
         name: "Level Music",
-        type: "file",
         required: true,
+        type: "file",
         def: "",
         validation: {
-          type: "levelBgm",
-          maxSize: 52428800
+          type: "levelBgm"
         }
       },
       {
         query: "preview",
         name: "Music Preview",
-        type: "file",
         required: false,
+        type: "file",
         def: "",
         validation: {
-          type: "levelPreview",
-          maxSize: 10485760
+          type: "levelPreview"
         }
       },
       {
         query: "data",
         name: "Level Data",
-        type: "file",
         required: true,
+        type: "file",
         def: "",
         validation: {
-          type: "levelData",
-          maxSize: 10485760
+          type: "levelData"
         }
       }
     ]
