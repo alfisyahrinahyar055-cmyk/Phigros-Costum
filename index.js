@@ -6,6 +6,7 @@ import {
   authenticate,
   authenticateSonolusUser
 } from "./auth.js";
+import draftsRouter from "./drafts-routes.js";
 
 const app = express();
 const PORT = process.env.PORT || 3000;
@@ -33,26 +34,25 @@ sonolus.title = "Phigros Custom";
 sonolus.description =
   "Community server for creating and sharing custom levels.";
 
-// Formulir pembuatan level
 sonolus.level.creates = levelCreates;
 
-// Autentikasi resmi Sonolus
 sonolus.authenticateHandler = ({ userProfile }) => {
   return authenticateSonolusUser(userProfile);
 };
 
-// Pemeriksaan sesi pengguna
 sonolus.sessionHandler = ({ session }) => {
   return authenticate(session) ? true : 401;
 };
 
-// Status server
 app.get("/", (req, res) => {
   res.json({
     name: "Phigros Custom",
     status: "online"
   });
 });
+
+// API Drafts pengguna dan pemeriksaan staff
+app.use("/api/drafts", draftsRouter);
 
 // Router resmi Sonolus
 app.use(sonolus.router);
