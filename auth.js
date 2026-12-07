@@ -198,7 +198,6 @@ export function logout(token) {
   if (remaining.length === sessions.length) {
     return false;
   }
-
   writeSessions(remaining);
   return true;
       }
