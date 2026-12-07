@@ -1,11 +1,70 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import fs from "node:fs";
+import path from "node:path";
 import { getUsers, saveUsers } from "./storage.js";
 
+const DATA_DIR = process.env.DATA_DIR || "./data";
+const SESSIONS_FILE = path.join(DATA_DIR, "sessions.json");
 const SESSION_LIFETIME_MS = 30 * 60 * 1000;
-const sessions = new Map();
+
+function ensureSessionStore() {
+  fs.mkdirSync(DATA_DIR, { recursive: true });
+
+  if (!fs.existsSync(SESSIONS_FILE)) {
+    fs.writeFileSync(SESSIONS_FILE, "[]", {
+      encoding: "utf8",
+      mode: 0o600
+    });
+  }
+}
+
+function readSessions() {
+  ensureSessionStore();
+
+  const sessions = JSON.parse(
+    fs.readFileSync(SESSIONS_FILE, "utf8")
+  );
+
+  if (!Array.isArray(sessions)) {
+    throw new Error("Session storage is invalid");
+  }
+
+  return sessions;
+}
+
+function writeSessions(sessions) {
+  ensureSessionStore();
+
+  const temporaryFile =
+    `${SESSIONS_FILE}.${process.pid}.${randomBytes(6).toString("hex")}.tmp`;
+
+  fs.writeFileSync(
+    temporaryFile,
+    JSON.stringify(sessions, null, 2),
+    {
+      encoding: "utf8",
+      mode: 0o600
+    }
+  );
+
+  try {
+    fs.renameSync(temporaryFile, SESSIONS_FILE);
+  } catch (error) {
+    fs.rmSync(temporaryFile, { force: true });
+    throw error;
+  }
+}
+
+function hashToken(token) {
+  return createHash("sha256")
+    .update(token)
+    .digest("hex");
+}
 
 function cleanText(value, maxLength, fallback = "") {
-  return String(value ?? fallback).trim().slice(0, maxLength);
+  return String(value ?? fallback)
+    .trim()
+    .slice(0, maxLength);
 }
 
 function findOrCreateUser(profile) {
@@ -59,14 +118,18 @@ export function authenticateSonolusUser(userProfile) {
   const token = randomBytes(32).toString("hex");
   const expiration = Date.now() + SESSION_LIFETIME_MS;
 
-  sessions.set(token, {
-    id: user.id,
+  const sessions = readSessions().filter(
+    item => item.expiration > Date.now()
+  );
+
+  sessions.push({
+    tokenHash: hashToken(token),
+    userId: user.id,
     sonolusId: user.sonolusId,
-    username: user.username,
-    name: user.name,
-    role: user.role,
     expiration
   });
+
+  writeSessions(sessions);
 
   return {
     session: token,
@@ -79,21 +142,44 @@ export function authenticate(token) {
     return null;
   }
 
-  const session = sessions.get(token);
+  const sessions = readSessions();
+  const tokenHash = hashToken(token);
+  const session = sessions.find(
+    item => item.tokenHash === tokenHash
+  );
 
-  if (!session) return null;
+  const now = Date.now();
 
-  if (session.expiration <= Date.now()) {
-    sessions.delete(token);
+  if (!session || session.expiration <= now) {
+    const activeSessions = sessions.filter(
+      item => item.expiration > now
+    );
+
+    if (activeSessions.length !== sessions.length) {
+      writeSessions(activeSessions);
+    }
+
+    return null;
+  }
+
+  const user = getUsers().find(
+    item => item.id === session.userId
+  );
+
+  if (!user) {
+    writeSessions(
+      sessions.filter(item => item.tokenHash !== tokenHash)
+    );
+
     return null;
   }
 
   return {
-    id: session.id,
-    sonolusId: session.sonolusId,
-    username: session.username,
-    name: session.name,
-    role: session.role
+    id: user.id,
+    sonolusId: user.sonolusId,
+    username: user.username,
+    name: user.name,
+    role: user.role || "user"
   };
 }
 
@@ -102,5 +188,18 @@ export function logout(token) {
     return false;
   }
 
-  return sessions.delete(token);
-}
+  const sessions = readSessions();
+  const tokenHash = hashToken(token);
+
+  const remaining = sessions.filter(
+    item => item.tokenHash !== tokenHash
+  );
+
+  if (remaining.length === sessions.length) {
+    return false;
+  }
+
+  writeSessions(remaining);
+  return true;
+      }
+
