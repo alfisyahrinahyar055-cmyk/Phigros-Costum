@@ -1,7 +1,10 @@
-import { Initialization } from './Initialization.js'
-import { Stage } from './Stage.js'
+import { Initialization } from './Initialization'
+import { Stage } from './Stage'
+import { Note } from './Note'
 
 export const archetypes = [
-    Initialization,
-    Stage,
+  Initialization,
+  Stage,
+  Note,
 ]
+
