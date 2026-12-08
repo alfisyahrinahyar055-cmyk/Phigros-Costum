@@ -1,68 +1,73 @@
-import express from "express";
-import { Sonolus } from "@sonolus/express";
 
-import { levelCreates } from "./create.js";
-import {
-  authenticate,
-  authenticateSonolusUser
-} from "./auth.js";
-import draftsRouter from "./drafts-routes.js";
+import express from 'express';
 
 const app = express();
-const PORT = process.env.PORT || 3000;
+app.use(express.json({ limit: '50mb' }));
 
-const serverAddress = (
-  process.env.SONOLUS_SERVER_URL ||
-  (
-    process.env.RAILWAY_PUBLIC_DOMAIN
-      ? `https://${process.env.RAILWAY_PUBLIC_DOMAIN}`
-      : ""
-  )
-).trim().replace(/\/+$/, "");
+const types = [
+  'levels',
+  'engines',
+  'skins',
+  'backgrounds',
+  'effects',
+  'particles',
+  'replays',
+  'posts',
+  'playlists'
+];
 
-if (!serverAddress) {
-  throw new Error(
-    "SONOLUS_SERVER_URL or RAILWAY_PUBLIC_DOMAIN must be configured"
-  );
-}
-
-const sonolus = new Sonolus({
-  address: serverAddress
-});
-
-sonolus.title = "Phigros Custom";
-sonolus.description =
-  "Community server for creating and sharing custom levels.";
-
-sonolus.level.creates = levelCreates;
-
-sonolus.authenticateHandler = ({ userProfile }) => {
-  return authenticateSonolusUser(userProfile);
-};
-
-// Perbaikan: izinkan akses awal tanpa sesi,
-// tetapi tetap periksa sesi yang sudah diberikan.
-sonolus.sessionHandler = ({ session }) => {
-  if (!session) return true;
-
-  return authenticate(session) ? true : 401;
-};
-
-app.get("/", (req, res) => {
+// Halaman utama Sonolus
+app.get('/sonolus/info', (req, res) => {
   res.json({
-    name: "Phigros Custom",
-    status: "online"
+    title: 'Phigros Custom',
+    description: 'Community server for custom Phigros content.',
+    buttons: [
+      { type: 'level', title: 'Phigros Levels' },
+      { type: 'engine', title: 'Phigros Engines' },
+      { type: 'skin', title: 'Skins' },
+      { type: 'background', title: 'Backgrounds' },
+      { type: 'effect', title: 'Effects' },
+      { type: 'particle', title: 'Particles' },
+      { type: 'replay', title: 'Replays' },
+      { type: 'post', title: 'Community Posts' },
+      { type: 'playlist', title: 'Playlists' },
+      { type: 'authentication', title: 'Login' },
+      { type: 'configuration' }
+    ],
+    configuration: {
+      options: []
+    }
   });
 });
 
-// API draf pengguna dan pemeriksaan staff
-app.use("/api/drafts", draftsRouter);
+// Informasi setiap menu
+for (const type of types) {
+  app.get(`/sonolus/${type}/info`, (req, res) => {
+    res.json({
+      title: type.toUpperCase(),
+      sections: []
+    });
+  });
 
-// Router resmi Sonolus
-app.use(sonolus.router);
+  // Daftar item
+  app.get(`/sonolus/${type}/list`, (req, res) => {
+    res.json({
+      title: type.toUpperCase(),
+      pageCount: 0,
+      items: []
+    });
+  });
+}
 
-app.listen(PORT, "0.0.0.0", () => {
-  console.log(
-    `Phigros Custom running at ${serverAddress}`
-  );
+// Status server
+app.get('/', (req, res) => {
+  res.json({
+    name: 'Phigros Custom',
+    status: 'online',
+    sonolus: true
+  });
+});
+
+app.listen(process.env.PORT || 3000, '0.0.0.0', () => {
+  console.log('Phigros Custom server is running');
 });
