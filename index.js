@@ -6,48 +6,71 @@ import multer from 'multer';
 
 const app = express();
 
-app.use(express.json({ limit: '20mb' }));
-app.use(express.urlencoded({ extended: true }));
-
-const PORT = process.env.PORT || 3000;
+const PORT = Number(process.env.PORT || 3000);
 const DATA_DIR = process.env.DATA_DIR || '/data';
-
-const OWNER = 'ALFI SYAHRIN#2601812';
-const OWNER_ID = '2601812';
-
-const MODERATORS = (process.env.MODERATOR_NAMES || '')
-  .split(',')
-  .map(x => x.trim())
-  .filter(Boolean);
-
-const TYPES = [
-  'levels', 'engines', 'skins', 'backgrounds',
-  'effects', 'particles', 'replays', 'posts',
-  'playlists'
-];
-
-const DIRECTORY = path.join(DATA_DIR, 'uploads');
+const UPLOAD_DIR = path.join(DATA_DIR, 'uploads');
+const ENGINE_DIR = path.resolve('engine');
 const DB_FILE = path.join(DATA_DIR, 'database.json');
 
-const database = Object.fromEntries(
-  [...TYPES, 'users'].map(type => [type, []])
-);
+const OWNER_ID = '2601812';
+const OWNER_NAME = 'ALFI SYAHRIN#2601812';
 
-const pendingUploads = new Map();
+const MAX_FILE_SIZE = 100 * 1024 * 1024;
+const SESSION_DAYS = 30;
 
-let saveQueue = Promise.resolve();
+const CATEGORIES = [
+  'levels',
+  'skins',
+  'backgrounds',
+  'effects',
+  'particles',
+  'posts',
+  'playlists',
+  'replays'
+];
 
-async function initialize() {
-  await fs.mkdir(DIRECTORY, { recursive: true });
+const database = {
+  users: [],
+  sessions: [],
+  items: [],
+  moderators: [],
+  settings: {
+    name: 'Phigros Custom',
+    version: '3.0.0'
+  }
+};
+
+app.use(express.json({ limit: '25mb' }));
+app.use(express.urlencoded({ extended: true, limit: '25mb' }));
+
+// =====================================
+// DATABASE
+// =====================================
+
+async function saveDatabase() {
+  const temp = `${DB_FILE}.tmp`;
+
+  await fs.writeFile(
+    temp,
+    JSON.stringify(database, null, 2),
+    'utf8'
+  );
+
+  await fs.rename(temp, DB_FILE);
+}
+
+async function initializeDatabase() {
+  await fs.mkdir(DATA_DIR, { recursive: true });
+  await fs.mkdir(UPLOAD_DIR, { recursive: true });
 
   try {
     const saved = JSON.parse(
       await fs.readFile(DB_FILE, 'utf8')
     );
 
-    for (const type of [...TYPES, 'users']) {
-      if (Array.isArray(saved[type])) {
-        database[type] = saved[type];
+    for (const key of Object.keys(database)) {
+      if (saved[key] !== undefined) {
+        database[key] = saved[key];
       }
     }
   } catch (error) {
@@ -55,590 +78,903 @@ async function initialize() {
     await saveDatabase();
   }
 
-  // Register the server owner in the user directory.
-  if (!database.users.some(user => user.name === OWNER_ID)) {
-    database.users.push({
-      name: OWNER_ID,
-      title: OWNER,
-      role: 'Owner',
-      createdAt: new Date().toISOString()
-    });
-
-    await saveDatabase();
-  }
+  console.log('Database loaded.');
 }
 
-function saveDatabase() {
-  saveQueue = saveQueue.then(async () => {
-    const temporary = `${DB_FILE}.tmp`;
+// =====================================
+// HELPERS
+// =====================================
 
-    await fs.writeFile(
-      temporary,
-      JSON.stringify(database, null, 2)
-    );
+function id() {
+  return crypto.randomUUID();
+}
 
-    await fs.rename(temporary, DB_FILE);
+function randomToken() {
+  return crypto.randomBytes(48).toString('hex');
+}
+
+function hashToken(token) {
+  return crypto
+    .createHash('sha256')
+    .update(token)
+    .digest('hex');
+}
+
+function text(value, max = 200) {
+  return typeof value === 'string'
+    ? value.trim().slice(0, max)
+    : '';
+}
+
+function getUser(userId) {
+  return database.users.find(user => user.id === userId);
+}
+
+function getItem(category, itemId) {
+  return database.items.find(item =>
+    item.id === itemId &&
+    item.category === category
+  );
+}
+
+function isOwner(user) {
+  return user?.role === 'owner';
+}
+
+function isModerator(user) {
+  return user?.role === 'owner' ||
+    user?.role === 'moderator';
+}
+
+function publicUser(user) {
+  return {
+    id: user.id,
+    username: user.username,
+    displayName: user.displayName,
+    role: user.role,
+    createdAt: user.createdAt
+  };
+}
+
+function publicItem(item) {
+  return {
+    id: item.id,
+    category: item.category,
+    title: item.title,
+    description: item.description,
+    creator: item.creator,
+    creatorId: item.creatorId,
+    status: item.status,
+    staffPick: item.staffPick,
+    likes: item.likes.length,
+    comments: item.comments,
+    files: item.files,
+    createdAt: item.createdAt,
+    updatedAt: item.updatedAt
+  };
+}
+
+// =====================================
+// PASSWORD SECURITY
+// =====================================
+
+function makePassword(password) {
+  const salt = crypto.randomBytes(16).toString('hex');
+
+  const hash = crypto.scryptSync(
+    password,
+    salt,
+    64
+  ).toString('hex');
+
+  return { salt, hash };
+}
+
+function checkPassword(password, saved) {
+  if (!saved?.salt || !saved?.hash) return false;
+
+  const result = crypto.scryptSync(
+    password,
+    saved.salt,
+    64
+  );
+
+  const expected = Buffer.from(saved.hash, 'hex');
+
+  return expected.length === result.length &&
+    crypto.timingSafeEqual(result, expected);
+}
+
+// =====================================
+// ACCOUNT AND SESSION
+// =====================================
+
+function createSession(user) {
+  const token = randomToken();
+
+  database.sessions.push({
+    id: id(),
+    userId: user.id,
+    tokenHash: hashToken(token),
+    expiresAt: Date.now() +
+      SESSION_DAYS * 24 * 60 * 60 * 1000
   });
 
-  return saveQueue;
+  return token;
 }
 
+function authenticatedUser(req) {
+  const header = req.headers.authorization || '';
+
+  if (!header.startsWith('Bearer ')) return null;
+
+  const token = header.slice(7).trim();
+  if (!token) return null;
+
+  const session = database.sessions.find(entry =>
+    entry.tokenHash === hashToken(token) &&
+    entry.expiresAt > Date.now()
+  );
+
+  if (!session) return null;
+
+  return getUser(session.userId) || null;
+}
+
+function loginRequired(req, res, next) {
+  const user = authenticatedUser(req);
+
+  if (!user) {
+    return res.status(401).json({
+      error: 'Silakan masuk terlebih dahulu.'
+    });
+  }
+
+  req.user = user;
+  next();
+}
+
+function moderatorRequired(req, res, next) {
+  if (!isModerator(req.user)) {
+    return res.status(403).json({
+      error: 'Akses khusus moderator dan owner.'
+    });
+  }
+
+  next();
+}
+
+function ownerRequired(req, res, next) {
+  if (!isOwner(req.user)) {
+    return res.status(403).json({
+      error: 'Akses khusus owner.'
+    });
+  }
+
+  next();
+}
+
+// =====================================
+// OWNER INITIALIZATION
+// =====================================
+
+async function initializeOwner() {
+  const password = process.env.OWNER_PASSWORD;
+
+  let owner = getUser(OWNER_ID);
+
+  if (!owner) {
+    if (!password || password.length < 12) {
+      console.warn(
+        'OWNER_PASSWORD belum diatur. Owner belum dibuat.'
+      );
+      return;
+    }
+
+    owner = {
+      id: OWNER_ID,
+      username: '2601812',
+      displayName: OWNER_NAME,
+      password: makePassword(password),
+      role: 'owner',
+      createdAt: new Date().toISOString()
+    };
+
+    database.users.push(owner);
+  } else {
+    owner.role = 'owner';
+    owner.displayName = OWNER_NAME;
+  }
+
+  await saveDatabase();
+}
+
+// =====================================
+// FILE STORAGE
+// =====================================
+
+const storage = multer.diskStorage({
+  destination: (req, file, callback) => {
+    callback(null, UPLOAD_DIR);
+  },
+
+  filename: (req, file, callback) => {
+    const extension = path.extname(file.originalname)
+      .slice(0, 20)
+      .replace(/[^a-zA-Z0-9.]/g, '');
+
+    callback(null, `${id()}${extension}`);
+  }
+});
+
 const upload = multer({
-  storage: multer.memoryStorage(),
+  storage,
   limits: {
-    fileSize: 200 * 1024 * 1024,
+    fileSize: MAX_FILE_SIZE,
     files: 20
   }
 });
 
-function textOption(query, name, required = false, limit = 150) {
-  return {
-    query,
-    name,
-    type: 'text',
-    required,
-    def: '',
-    placeholder: `Enter ${name}`,
-    limit,
-    shortcuts: []
-  };
-}
-
-function areaOption(query, name, required = false) {
-  return {
-    query,
-    name,
-    type: 'textArea',
-    required,
-    def: '',
-    placeholder: `Enter ${name}`,
-    limit: 3000,
-    shortcuts: []
-  };
-}
-
-function toggleOption(query, name, def = false) {
-  return {
-    query,
-    name,
-    type: 'toggle',
-    required: false,
-    def
-  };
-}
-
-function fileOption(query, name, validation, required = false) {
-  return {
-    query,
-    name,
-    type: 'file',
-    required,
-    def: '',
-    validation: {
-      type: validation
-    }
-  };
-}
-
-function commonForm() {
-  return [
-    textOption('title', 'Judul', true, 100),
-    textOption('subtitle', 'Subtitle'),
-    areaOption('description', 'Deskripsi'),
-    textOption('collaborator', 'Collaborator'),
-    textOption('keywords', 'Kata Kunci'),
-    textOption('tags', 'Tag'),
-    toggleOption('private', 'Jadikan Pribadi'),
-    toggleOption('draft', 'Simpan sebagai Draf')
-  ];
-}
-
-const forms = {
-  levels: [
-    ...commonForm(),
-    textOption('artist', 'Artist', true, 100),
-    textOption('charter', 'Charter'),
-    {
-      query: 'difficulty',
-      name: 'Difficulty',
-      type: 'select',
-      required: true,
-      def: 'IN',
-      values: [
-        { name: 'EZ', title: 'EZ' },
-        { name: 'HD', title: 'HD' },
-        { name: 'IN', title: 'IN' },
-        { name: 'AT', title: 'AT' }
-      ]
-    },
-    {
-      query: 'rating',
-      name: 'Rating',
-      type: 'slider',
-      required: true,
-      def: 15,
-      min: 1,
-      max: 50,
-      step: 1
-    },
-    fileOption('cover', 'Thumbnail', 'levelCover'),
-    fileOption('bgm', 'Musik', 'levelBgm', true),
-    fileOption('preview', 'Preview Audio', 'levelPreview'),
-    fileOption('data', 'Chart Data', 'levelData', true)
-  ],
-
-  skins: [
-    ...commonForm(),
-    fileOption('thumbnail', 'Thumbnail', 'skinThumbnail'),
-    fileOption('data', 'Skin Data', 'skinData', true),
-    fileOption('texture', 'Skin Texture', 'skinTexture')
-  ],
-
-  backgrounds: [
-    ...commonForm(),
-    fileOption('thumbnail', 'Thumbnail', 'backgroundThumbnail'),
-    fileOption('image', 'Background Image', 'backgroundImage', true),
-    fileOption('data', 'Background Data', 'backgroundData')
-  ],
-
-  effects: [
-    ...commonForm(),
-    fileOption('thumbnail', 'Thumbnail', 'effectThumbnail'),
-    fileOption('data', 'Effect Data', 'effectData', true),
-    fileOption('audio', 'Sound Data', 'effectAudio')
-  ],
-
-  particles: [
-    ...commonForm(),
-    fileOption('thumbnail', 'Thumbnail', 'particleThumbnail'),
-    fileOption('data', 'Particle Data', 'particleData', true),
-    fileOption('texture', 'Particle Texture', 'particleTexture')
-  ],
-
-  posts: [
-    ...commonForm(),
-    fileOption('thumbnail', 'Thumbnail', 'postThumbnail')
-  ],
-
-  playlists: [
-    ...commonForm(),
-    fileOption('thumbnail', 'Thumbnail', 'playlistThumbnail')
-  ],
-
-  replays: [
-    ...commonForm()
-  ]
-};
-
-const titles = {
-  levels: 'Phigros Levels',
-  engines: 'Phigros Engines',
-  skins: 'Skins',
-  backgrounds: 'Backgrounds',
-  effects: 'Sounds / Effects',
-  particles: 'Particles',
-  replays: 'Replays',
-  posts: 'Community Posts',
-  playlists: 'Playlists'
-};
-
-function getVisibleItems(type) {
-  return database[type].filter(
-    item => item.status === 'published' && !item.private
-  );
-}
-
-// HOME
+// =====================================
+// SERVER INFORMATION
+// =====================================
 
 app.get('/', (req, res) => {
   res.json({
     name: 'Phigros Custom',
-    version: '2.1.1',
+    version: '3.0.0',
     status: 'online',
-    owner: OWNER,
-    ownerId: OWNER_ID
-  });
-});
-
-app.get('/sonolus/info', (req, res) => {
-  res.json({
-    title: 'Phigros Custom',
-    description: 'Community server for custom Phigros content.',
-    buttons: [
-      { type: 'level', title: 'Phigros Levels' },
-      { type: 'engine', title: 'Phigros Engines' },
-      { type: 'skin', title: 'Skins' },
-      { type: 'background', title: 'Backgrounds' },
-      { type: 'effect', title: 'Sounds / Effects' },
-      { type: 'particle', title: 'Particles' },
-      { type: 'replay', title: 'Replays' },
-      { type: 'post', title: 'Community Posts' },
-      { type: 'playlist', title: 'Playlists' },
-      { type: 'user', title: 'Users' },
-      { type: 'authentication' },
-      { type: 'configuration' }
-    ],
-    configuration: {
-      options: []
+    endpoints: {
+      health: '/health',
+      categories: '/api/categories',
+      register: '/api/auth/register',
+      login: '/api/auth/login',
+      engine: '/api/engine/status'
     }
   });
 });
 
-// STAFF
-
-app.get('/api/staff', (req, res) => {
+app.get('/health', (req, res) => {
   res.json({
-    owner: {
-      name: OWNER,
-      id: OWNER_ID,
-      role: 'Owner'
-    },
-    moderators: MODERATORS.map(name => ({
-      name,
-      role: 'Moderator'
-    }))
+    status: 'online',
+    server: 'Phigros Custom',
+    version: '3.0.0',
+    database: 'ready'
   });
 });
 
-// USERS
-
-app.get('/sonolus/users/info', (req, res) => {
+app.get('/api/categories', (req, res) => {
   res.json({
-    title: 'Phigros Custom Users',
-    sections: []
+    categories: CATEGORIES
   });
 });
 
-app.get('/sonolus/users/list', (req, res) => {
-  const staff = [
-    {
-      name: OWNER_ID,
-      title: OWNER,
-      tags: []
-    },
-    ...MODERATORS.map((name, index) => ({
-      name: `moderator-${index + 1}`,
-      title: name,
-      tags: []
-    }))
-  ];
+// =====================================
+// REGISTER
+// =====================================
 
-  const users = database.users
-    .filter(user => user.name !== OWNER_ID)
-    .map(user => ({
-      name: user.name,
-      title: user.title || user.name,
-      tags: []
-    }));
-
-  const items = [...staff, ...users];
-
-  res.json({
-    title: 'Users',
-    pageCount: Math.max(1, Math.ceil(items.length / 20)),
-    items
-  });
-});
-
-// CONTENT INFORMATION
-
-app.get('/sonolus/:type/info', (req, res) => {
-  const { type } = req.params;
-
-  if (!TYPES.includes(type)) {
-    return res.status(404).json({
-      error: 'Unknown content type'
-    });
-  }
-
-  const creates = forms[type] && type !== 'engines'
-    ? [{
-        type: 'create',
-        title: `Membuat ${titles[type]}`,
-        description: `Create ${titles[type]}`,
-        requireConfirmation: false,
-        options: forms[type]
-      }]
-    : [];
-
-  res.json({
-    title: titles[type],
-    creates,
-    sections: []
-  });
-});
-
-// CONTENT LIST
-
-app.get('/sonolus/:type/list', (req, res) => {
-  const { type } = req.params;
-
-  if (!TYPES.includes(type)) {
-    return res.status(404).json({
-      error: 'Unknown content type'
-    });
-  }
-
-  const items = getVisibleItems(type);
-
-  res.json({
-    title: titles[type],
-    pageCount: Math.max(1, Math.ceil(items.length / 20)),
-    items
-  });
-});
-
-// CREATE CONTENT
-
-app.post('/sonolus/:type/create', async (req, res, next) => {
+app.post('/api/auth/register', async (req, res) => {
   try {
-    const { type } = req.params;
+    const username = text(req.body.username, 32);
+    const displayName = text(
+      req.body.displayName || username,
+      60
+    );
 
-    if (!TYPES.includes(type) || !forms[type]) {
+    const password = req.body.password;
+
+    if (!/^[a-zA-Z0-9_]{3,32}$/.test(username)) {
       return res.status(400).json({
-        error: 'Create is not available'
+        error: 'Username harus 3-32 karakter.'
       });
     }
 
-    let values = req.body.values ?? {};
-
-    if (typeof values === 'string') {
-      values = JSON.parse(values || '{}');
-    }
-
-    const title = String(values.title || '').trim();
-
-    if (!title) {
+    if (
+      typeof password !== 'string' ||
+      password.length < 8 ||
+      password.length > 128
+    ) {
       return res.status(400).json({
-        error: 'Title is required'
+        error: 'Password harus 8-128 karakter.'
       });
     }
 
-    const isDraft = values.draft === true ||
-      values.draft === 'true';
+    const exists = database.users.some(user =>
+      user.username.toLowerCase() === username.toLowerCase()
+    );
 
-    const isPrivate = values.private === true ||
-      values.private === 'true';
+    if (exists) {
+      return res.status(409).json({
+        error: 'Username sudah digunakan.'
+      });
+    }
 
-    const name = crypto.randomUUID();
-
-    const item = {
-      name,
-      title,
-      subtitle: String(values.subtitle || ''),
-      author: OWNER,
-      owner: OWNER_ID,
-      description: String(values.description || ''),
-      artist: String(values.artist || ''),
-      charter: String(values.charter || ''),
-      difficulty: String(values.difficulty || ''),
-      rating: Number(values.rating || 0),
-      collaborator: String(values.collaborator || ''),
-      keywords: String(values.keywords || ''),
-      tags: String(values.tags || '')
-        .split(',')
-        .map(tag => tag.trim())
-        .filter(Boolean),
-      private: isPrivate,
-      status: isDraft
-        ? 'draft'
-        : isPrivate
-          ? 'private'
-          : 'published',
-      files: {},
+    const user = {
+      id: id(),
+      username,
+      displayName,
+      password: makePassword(password),
+      role: 'player',
       createdAt: new Date().toISOString()
     };
 
-    database[type].push(item);
+    database.users.push(user);
 
-    const key = crypto.randomUUID();
+    const token = createSession(user);
 
-    pendingUploads.set(key, {
-      type,
-      itemName: name,
-      hashes: [],
-      fileFields: {}
+    await saveDatabase();
+
+    res.status(201).json({
+      message: 'Akun berhasil dibuat.',
+      token,
+      user: publicUser(user)
     });
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      error: 'Gagal membuat akun.'
+    });
+  }
+});
+
+// =====================================
+// LOGIN
+// =====================================
+
+app.post('/api/auth/login', async (req, res) => {
+  try {
+    const username = text(req.body.username, 32);
+    const password = req.body.password;
+
+    const user = database.users.find(entry =>
+      entry.username.toLowerCase() === username.toLowerCase()
+    );
+
+    if (
+      !user ||
+      typeof password !== 'string' ||
+      !checkPassword(password, user.password)
+    ) {
+      return res.status(401).json({
+        error: 'Username atau password salah.'
+      });
+    }
+
+    const token = createSession(user);
 
     await saveDatabase();
 
     res.json({
-      key,
-      hashes: [],
-      shouldUpdateInfo: true
+      message: 'Berhasil masuk.',
+      token,
+      user: publicUser(user)
     });
   } catch (error) {
-    next(error);
+    console.error(error);
+
+    res.status(500).json({
+      error: 'Login gagal.'
+    });
   }
 });
 
-// FILE UPLOAD
+// =====================================
+// CURRENT USER
+// =====================================
+
+app.get('/api/auth/me', loginRequired, (req, res) => {
+  res.json({
+    user: publicUser(req.user)
+  });
+});
+
+app.post('/api/auth/logout', loginRequired, async (req, res) => {
+  const token = req.headers.authorization.slice(7).trim();
+  const tokenHash = hashToken(token);
+
+  database.sessions = database.sessions.filter(session =>
+    session.tokenHash !== tokenHash
+  );
+
+  await saveDatabase();
+
+  res.json({
+    message: 'Berhasil keluar.'
+  });
+});
+
+// =====================================
+// USER PROFILE
+// =====================================
+
+app.get('/api/users/:userId', (req, res) => {
+  const user = getUser(req.params.userId);
+
+  if (!user) {
+    return res.status(404).json({
+      error: 'Pengguna tidak ditemukan.'
+    });
+  }
+
+  res.json({
+    user: publicUser(user)
+  });
+});
+
+app.get('/api/me/items', loginRequired, (req, res) => {
+  const items = database.items
+    .filter(item => item.creatorId === req.user.id)
+    .map(publicItem);
+
+  res.json({ items });
+});
+
+// =====================================
+// MODERATOR MANAGEMENT
+// =====================================
+
+app.get(
+  '/api/moderators',
+  loginRequired,
+  moderatorRequired,
+  (req, res) => {
+    const moderators = database.users
+      .filter(user => user.role === 'moderator')
+      .map(publicUser);
+
+    res.json({ moderators });
+  }
+);
 
 app.post(
-  '/sonolus/:type/upload',
+  '/api/moderators/:userId',
+  loginRequired,
+  ownerRequired,
+  async (req, res) => {
+    const user = getUser(req.params.userId);
+
+    if (!user || user.id === OWNER_ID) {
+      return res.status(404).json({
+        error: 'Pengguna tidak ditemukan atau tidak dapat diubah.'
+      });
+    }
+
+    user.role = 'moderator';
+
+    await saveDatabase();
+
+    res.json({
+      message: 'Moderator ditambahkan.',
+      user: publicUser(user)
+    });
+  }
+);
+
+app.delete(
+  '/api/moderators/:userId',
+  loginRequired,
+  ownerRequired,
+  async (req, res) => {
+    const user = getUser(req.params.userId);
+
+    if (!user || user.role !== 'moderator') {
+      return res.status(404).json({
+        error: 'Moderator tidak ditemukan.'
+      });
+    }
+
+    user.role = 'player';
+
+    await saveDatabase();
+
+    res.json({
+      message: 'Hak moderator dicabut.'
+    });
+  }
+);
+
+// =====================================
+// CREATE ITEM
+// =====================================
+
+app.post('/api/items', loginRequired, async (req, res) => {
+  try {
+    const category = text(req.body.category, 40);
+    const title = text(req.body.title, 100);
+    const description = text(req.body.description, 2000);
+
+    if (!CATEGORIES.includes(category)) {
+      return res.status(400).json({
+        error: 'Kategori tidak valid.'
+      });
+    }
+
+    if (!title) {
+      return res.status(400).json({
+        error: 'Judul item wajib diisi.'
+      });
+    }
+
+    const status = ['draft', 'private'].includes(req.body.status)
+      ? req.body.status
+      : 'draft';
+
+    const item = {
+      id: id(),
+      category,
+      title,
+      description,
+      creator: req.user.displayName,
+      creatorId: req.user.id,
+      status,
+      staffPick: false,
+      likes: [],
+      comments: [],
+      files: [],
+      createdAt: new Date().toISOString(),
+      updatedAt: new Date().toISOString()
+    };
+
+    database.items.push(item);
+
+    await saveDatabase();
+
+    res.status(201).json({
+      message: 'Item berhasil dibuat.',
+      item: publicItem(item)
+    });
+  } catch (error) {
+    console.error(error);
+
+    res.status(500).json({
+      error: 'Gagal membuat item.'
+    });
+  }
+});
+
+// =====================================
+// UPLOAD ITEM FILES
+// =====================================
+
+app.post(
+  '/api/items/:category/:itemId/upload',
+  loginRequired,
   upload.array('files', 20),
-  async (req, res, next) => {
+  async (req, res) => {
     try {
-      const { type } = req.params;
-      const key = req.get('Sonolus-Upload-Key');
-
-      const pending = pendingUploads.get(key);
-
-      if (!pending || pending.type !== type) {
-        return res.status(401).json({
-          error: 'Invalid upload key'
-        });
-      }
-
-      const item = database[type].find(
-        entry => entry.name === pending.itemName
+      const item = getItem(
+        req.params.category,
+        req.params.itemId
       );
 
       if (!item) {
         return res.status(404).json({
-          error: 'Content not found'
+          error: 'Item tidak ditemukan.'
         });
       }
 
-      const files = req.files || [];
-
-      for (const file of files) {
-        const hash = crypto
-          .createHash('sha256')
-          .update(file.buffer)
-          .digest('hex');
-
-        const filename = `${hash}.bin`;
-
-        await fs.writeFile(
-          path.join(DIRECTORY, filename),
-          file.buffer
-        );
-
-        item.files[filename] = {
-          originalName: file.originalname,
-          size: file.size,
-          mimeType: file.mimetype
-        };
+      if (
+        item.creatorId !== req.user.id &&
+        !isModerator(req.user)
+      ) {
+        return res.status(403).json({
+          error: 'Kamu tidak memiliki izin upload ke item ini.'
+        });
       }
 
-      pendingUploads.delete(key);
+      if (!req.files?.length) {
+        return res.status(400).json({
+          error: 'Pilih file yang ingin diunggah.'
+        });
+      }
+
+      for (const file of req.files) {
+        const content = await fs.readFile(file.path);
+
+        const hash = crypto
+          .createHash('sha1')
+          .update(content)
+          .digest('hex');
+
+        item.files.push({
+          id: id(),
+          name: file.originalname,
+          filename: file.filename,
+          size: file.size,
+          hash,
+          url: `/api/files/${file.filename}`,
+          uploadedAt: new Date().toISOString()
+        });
+      }
+
+      item.updatedAt = new Date().toISOString();
 
       await saveDatabase();
 
       res.json({
-        shouldUpdateInfo: true
+        message: 'Upload berhasil.',
+        files: item.files
       });
     } catch (error) {
-      next(error);
+      console.error(error);
+
+      res.status(500).json({
+        error: 'Upload gagal.'
+      });
     }
   }
 );
 
-// CONTENT DETAILS
+// =====================================
+// SERVE UPLOADED FILES
+// =====================================
 
-app.get('/sonolus/:type/:itemName', (req, res) => {
-  const { type, itemName } = req.params;
+app.get('/api/files/:filename', async (req, res) => {
+  const filename = path.basename(req.params.filename);
 
-  if (!TYPES.includes(type)) {
-    return res.status(404).json({
-      error: 'Unknown content type'
-    });
-  }
-
-  const item = getVisibleItems(type).find(
-    entry => entry.name === itemName
+  const exists = database.items.some(item =>
+    item.files.some(file =>
+      file.filename === filename
+    )
   );
 
-  if (!item) {
+  if (!exists) {
     return res.status(404).json({
-      error: 'Content not found'
+      error: 'File tidak ditemukan.'
     });
   }
 
-  res.json({
-    item,
-    description: item.description || '',
-    actions: [],
-    hasCommunity: false,
-    leaderboards: [],
-    sections: []
-  });
+  res.sendFile(path.join(UPLOAD_DIR, filename));
 });
 
-// LEVEL RESULT
+// =====================================
+// PUBLIC CATEGORY LIST
+// =====================================
 
-app.get('/sonolus/levels/result/info', (req, res) => {
-  res.json({
-    submits: []
-  });
-});
+app.get('/api/items/:category', (req, res) => {
+  const category = text(req.params.category, 40);
 
-// MANAGEMENT API
-
-app.get('/api/status', (req, res) => {
-  res.json({
-    server: 'Phigros Custom',
-    version: '2.1.1',
-    online: true,
-    owner: OWNER,
-    ownerId: OWNER_ID,
-    createForms: true,
-    fileUploads: true,
-    privateContent: true,
-    draftSupport: true,
-    users: true,
-    staffInformation: true,
-    persistentDatabase: true,
-    authentication: false
-  });
-});
-
-app.get('/api/content/:type', (req, res) => {
-  const { type } = req.params;
-
-  if (!TYPES.includes(type)) {
+  if (!CATEGORIES.includes(category)) {
     return res.status(404).json({
-      error: 'Unknown content type'
+      error: 'Kategori tidak ditemukan.'
     });
   }
+
+  const visible = database.items.filter(item =>
+    item.category === category &&
+    item.status === 'published'
+  );
+
+  const staffPicks = visible
+    .filter(item => item.staffPick)
+    .map(publicItem);
+
+  const normalItems = visible
+    .filter(item => !item.staffPick)
+    .map(publicItem);
 
   res.json({
-    type,
-    items: database[type]
+    title: category,
+    staffPicks,
+    items: normalItems
   });
 });
 
-// ERROR HANDLER
+// =====================================
+// ITEM DETAIL
+// =====================================
 
-app.use((err, req, res, next) => {
-  console.error(err);
+app.get(
+  '/api/items/:category/:itemId',
+  (req, res) => {
+    const item = getItem(
+      req.params.category,
+      req.params.itemId
+    );
 
-  if (err instanceof multer.MulterError) {
-    return res.status(400).json({
-      error: err.message
+    if (!item) {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    const user = authenticatedUser(req);
+
+    const canView =
+      item.status === 'published' ||
+      user?.id === item.creatorId ||
+      isModerator(user);
+
+    if (!canView) {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    res.json({
+      item: publicItem(item),
+      liked: user
+        ? item.likes.includes(user.id)
+        : false
     });
   }
+);
 
-  res.status(500).json({
-    error: 'Internal server error'
-  });
-});
+// =====================================
+// LIKE / UNLIKE
+// =====================================
 
-// START SERVER
+app.post(
+  '/api/items/:category/:itemId/like',
+  loginRequired,
+  async (req, res) => {
+    const item = getItem(
+      req.params.category,
+      req.params.itemId
+    );
 
-initialize()
-  .then(() => {
-    app.listen(PORT, '0.0.0.0', () => {
-      console.log('Phigros Custom V2.1.1 started');
-      console.log(`Owner: ${OWNER}`);
-      console.log(`Owner ID: ${OWNER_ID}`);
-      console.log(`Port: ${PORT}`);
-      console.log(`Data directory: ${DATA_DIR}`);
+    if (!item || item.status !== 'published') {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    const index = item.likes.indexOf(req.user.id);
+
+    if (index >= 0) {
+      item.likes.splice(index, 1);
+    } else {
+      item.likes.push(req.user.id);
+    }
+
+    await saveDatabase();
+
+    res.json({
+      liked: index < 0,
+      likes: item.likes.length
     });
-  })
-  .catch(error => {
-    console.error('Failed to initialize server:', error);
-    process.exit(1);
-  });
-                      
+  }
+);
+
+// =====================================
+// COMMENTS
+// =====================================
+
+app.post(
+  '/api/items/:category/:itemId/comments',
+  loginRequired,
+  async (req, res) => {
+    const item = getItem(
+      req.params.category,
+      req.params.itemId
+    );
+
+    if (!item || item.status !== 'published') {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    const message = text(req.body.message, 1000);
+
+    if (!message) {
+      return res.status(400).json({
+        error: 'Komentar tidak boleh kosong.'
+      });
+    }
+
+    const comment = {
+      id: id(),
+      userId: req.user.id,
+      username: req.user.displayName,
+      message,
+      createdAt: new Date().toISOString()
+    };
+
+    item.comments.push(comment);
+
+    await saveDatabase();
+
+    res.status(201).json({
+      message: 'Komentar berhasil dikirim.',
+      comment
+    });
+  }
+);
+
+app.delete(
+  '/api/items/:category/:itemId/comments/:commentId',
+  loginRequired,
+  async (req, res) => {
+    const item = getItem(
+      req.params.category,
+      req.params.itemId
+    );
+
+    if (!item) {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    const comment = item.comments.find(entry =>
+      entry.id === req.params.commentId
+    );
+
+    if (!comment) {
+      return res.status(404).json({
+        error: 'Komentar tidak ditemukan.'
+      });
+    }
+
+    if (
+      comment.userId !== req.user.id &&
+      !isModerator(req.user)
+    ) {
+      return res.status(403).json({
+        error: 'Tidak memiliki izin menghapus komentar.'
+      });
+    }
+
+    item.comments = item.comments.filter(entry =>
+      entry.id !== comment.id
+    );
+
+    await saveDatabase();
+
+    res.json({
+      message: 'Komentar dihapus.'
+    });
+  }
+);
+
+// =====================================
+// STAFF PICKS
+// =====================================
+
+app.post(
+  '/api/items/:category/:itemId/staff-pick',
+  loginRequired,
+  moderatorRequired,
+  async (req, res) => {
+    const item = getItem(
+      req.params.category,
+      req.params.itemId
+    );
+
+    if (!item || item.status !== 'published') {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    item.staffPick = true;
+    item.updatedAt = new Date().toISOString();
+
+    await saveDatabase();
+
+    res.json({
+      message: 'Item dijadikan Pilihan Staff.',
+      item: publicItem(item)
+    });
+  }
+);
+
+app.delete(
+  '/api/items/:category/:itemId/staff-pick',
+  loginRequired,
+  moderatorRequired,
+  async (req, res) => {
+    const item = getItem(
+      req.params.category,
+      req.params.itemId
+    );
+
+    if (!item) {
+      return res.status(404).json({
+        error: 'Item tidak ditemukan.'
+      });
+    }
+
+    item.staffPick 
