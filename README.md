@@ -1,13 +1,20 @@
-# Phigros Costum
+# Phigros Custom
 
-Custom Phigros-inspired Sonolus Server.
+Custom Phigros content server powered by Sonolus.
 
 ## Features
-- Custom Levels
-- Playlists
-- Engines
-- Skins
-- Blue Theme
+- User registration and login
+- User profiles
+- Owner and moderator management
+- Custom level uploads
+- Draft and private items
+- Staff Picks
+- Likes and comments
+- Item sharing and deletion
+- Phigros Custom Engine integration
 
-## Platform
-Sonolus
+## Owner
+ALFI SYAHRIN#2601812
+
+## Version
+3.0.0
